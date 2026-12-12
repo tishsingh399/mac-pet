@@ -7,6 +7,7 @@
 // conversation that can save notes to Burn Notes and, if allowed, change files in a folder.
 
 import AppKit
+import SwiftUI
 import IOKit.ps
 import ServiceManagement
 
@@ -718,10 +719,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     // MARK: Talk to Bee · one ongoing Claude conversation. Dictate (Wispr Flow) or type, press Return.
     var talkPanel: NSPanel?
-    var transcriptView: NSTextView!   // what you say
-    var answerView: NSTextView!       // the whole conversation
-    var folderLabel: NSTextField!
-    var filesBox: NSButton!
+    let talk = TalkModel()
     var chatSession: String?          // Claude session id; nil starts a new chat
     var notesFolder: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/Bee notes") }
     var chatHome: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/chat") }
@@ -730,69 +728,37 @@ final class PetController: NSObject, NSMenuDelegate {
         if talkPanel == nil { buildTalkPanel() }
         NSApp.activate(ignoringOtherApps: true)
         talkPanel?.makeKeyAndOrderFront(nil)
-        talkPanel?.makeFirstResponder(transcriptView)   // dictation lands here
+        talk.focusTick += 1   // dictation lands in the composer
     }
 
     func buildTalkPanel() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 540),
-                            styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
+                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         panel.title = "Talk to \(pet.name)"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
-        panel.minSize = NSSize(width: 420, height: 380)
+        panel.isMovableByWindowBackground = true
+        panel.minSize = NSSize(width: 400, height: 420)
+        talk.folder = Prefs.lastFolder
+        let actions = TalkActions(send: { [weak self] in self?.doItFromPanel() },
+                                  saveNote: { [weak self] in self?.saveNoteFromPanel() },
+                                  newChat: { [weak self] in self?.clearPanel() },
+                                  toggleFiles: { [weak self] in self?.toggleFiles() },
+                                  chooseFolder: { [weak self] in self?.chooseFolder() })
+        let host = NSHostingView(rootView: TalkView(model: talk, name: pet.name, avatar: loadSprite("adult_idle_0"), actions: actions)
+            .padding(.top, 22))   // room for the traffic lights over the transparent title bar
+        panel.contentView = host
         panel.center()
-        let content = NSView(frame: panel.contentView!.bounds)
-        content.autoresizingMask = [.width, .height]
-        panel.contentView = content
-
-        func textBox(_ frame: NSRect, editable: Bool) -> (NSScrollView, NSTextView) {
-            let sv = NSScrollView(frame: frame)
-            sv.hasVerticalScroller = true; sv.borderType = .bezelBorder
-            let tv = NSTextView(frame: sv.contentView.bounds)
-            tv.isEditable = editable; tv.isRichText = false; tv.font = .systemFont(ofSize: 13)
-            tv.autoresizingMask = [.width]; tv.textContainerInset = NSSize(width: 6, height: 6)
-            tv.isVerticallyResizable = true; tv.textContainer?.widthTracksTextView = true
-            sv.documentView = tv
-            return (sv, tv)
-        }
-
-        let (csv, cv) = textBox(NSRect(x: 14, y: 164, width: 452, height: 362), editable: false)
-        csv.autoresizingMask = [.width, .height]
-        cv.isSelectable = true
-        content.addSubview(csv); answerView = cv
-        answerView.string = "Talk to me like you would talk to Claude. I remember the whole chat until you press New chat.\nSay \"save that as a note\" and it goes to Burn Notes.\n"
-
-        let (tsv, tv) = textBox(NSRect(x: 14, y: 74, width: 452, height: 82), editable: true)
-        tsv.autoresizingMask = [.width]
-        content.addSubview(tsv); transcriptView = tv
-
-        filesBox = NSButton(checkboxWithTitle: "Let \(pet.name) change files in", target: self, action: #selector(toggleFiles))
-        filesBox.frame = NSRect(x: 14, y: 46, width: 200, height: 20)
-        filesBox.state = .off   // off by default: plain chat never touches files
-        content.addSubview(filesBox)
-        folderLabel = NSTextField(labelWithString: folderText())
-        folderLabel.frame = NSRect(x: 214, y: 48, width: 252, height: 16)
-        folderLabel.autoresizingMask = [.width]; folderLabel.lineBreakMode = .byTruncatingMiddle
-        folderLabel.textColor = .secondaryLabelColor; folderLabel.font = .systemFont(ofSize: 11)
-        content.addSubview(folderLabel)
-
-        let send = NSButton(title: "Send", target: self, action: #selector(doItFromPanel))
-        send.frame = NSRect(x: 14, y: 10, width: 90, height: 30); send.bezelStyle = .rounded; send.keyEquivalent = "\r"
-        let note = NSButton(title: "Save as note", target: self, action: #selector(saveNoteFromPanel))
-        note.frame = NSRect(x: 110, y: 10, width: 120, height: 30); note.bezelStyle = .rounded
-        let fresh = NSButton(title: "New chat", target: self, action: #selector(clearPanel))
-        fresh.frame = NSRect(x: 236, y: 10, width: 100, height: 30); fresh.bezelStyle = .rounded
-        content.addSubview(send); content.addSubview(note); content.addSubview(fresh)
         talkPanel = panel
     }
 
-    func folderText() -> String {
-        Prefs.lastFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "(no folder yet)"
-    }
     @objc func toggleFiles() {
-        if filesBox.state == .on, Prefs.lastFolder == nil { chooseFolder() }
-        if Prefs.lastFolder == nil { filesBox.state = .off }
+        talk.filesOn.toggle()
+        if talk.filesOn, Prefs.lastFolder == nil { chooseFolder() }
+        if Prefs.lastFolder == nil { talk.filesOn = false }   // no folder picked: stays off
     }
     @objc func chooseFolder() {
         let panel = NSOpenPanel()
@@ -802,11 +768,12 @@ final class PetController: NSObject, NSMenuDelegate {
         if let last = Prefs.lastFolder { panel.directoryURL = URL(fileURLWithPath: last) }
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         Prefs.lastFolder = folder.path
-        folderLabel?.stringValue = folderText()
+        talk.folder = folder.path
     }
     @objc func clearPanel() {
-        chatSession = nil; transcriptView.string = ""
-        answerView.string = "New chat. I have forgotten the last one.\n"
+        chatSession = nil; talk.draft = ""
+        withAnimation { talk.messages = [] }
+        talk.focusTick += 1
     }
 
     /// Dog commands only fire when the whole message is one of these phrases, so
@@ -862,37 +829,36 @@ final class PetController: NSObject, NSMenuDelegate {
         }
     }
 
-    func appendChat(_ who: String, _ text: String) {
-        let sep = answerView.string.isEmpty || answerView.string.hasSuffix("\n\n") ? "" : "\n"
-        answerView.string += "\(sep)\(who): \(text)\n"
-        answerView.scrollToEndOfDocument(nil)
+    func say(_ who: TalkModel.Message.Who, _ text: String, thinking: Bool = false) {
+        withAnimation(.easeOut(duration: 0.2)) { talk.messages.append(.init(who: who, text: text, thinking: thinking)) }
     }
 
     @objc func doItFromPanel() {
-        let text = transcriptView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        transcriptView.string = ""
-        appendChat("You", text)
-        if let reply = petCommand(text) { appendChat(pet.name, reply); return }
+        let text = talk.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !talk.busy else { return }
+        talk.draft = ""
+        say(.you, text)
+        if let reply = petCommand(text) { say(.pet, reply); return }
         sendToClaude(text)
     }
 
     @objc func saveNoteFromPanel() {
-        let text = transcriptView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        transcriptView.string = ""
-        if !text.isEmpty { appendChat("You (note)", text) }
+        guard !talk.busy else { return }
+        let text = talk.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        talk.draft = ""
+        if !text.isEmpty { say(.note, text) }
         let what = text.isEmpty ? "the most useful point from our chat so far" : "this:\n\n\(text)"
         sendToClaude("Save \(what)\n\nas a note in Burn Notes with add_note. Fix speech-to-text errors, keep my words. One note per separate to-do. Then tell me in one line what you saved.")
     }
 
     func sendToClaude(_ message: String) {
-        guard agentTask == nil else { appendChat(pet.name, "still thinking about the last one…"); return }
-        let folder = filesBox?.state == .on ? Prefs.lastFolder : nil
+        guard agentTask == nil else { say(.pet, "still thinking about the last one…"); return }
+        let folder = talk.filesOn ? Prefs.lastFolder : nil
         try? FileManager.default.createDirectory(at: chatHome, withIntermediateDirectories: true)
         var system = "You are \(pet.name), a friendly pixel-art dog who lives on the user's Mac desktop and helps them, chatting through a small panel. Messages are often dictated, so quietly fix obvious speech-to-text errors. Reply in plain short sentences, no markdown headers or tables. When the user asks you to save, note or remember something, call the add_note tool (Burn Notes) with a short clear note under 500 characters, one note per separate item."
         system += folder.map { " You may read and change files in \($0)." }
             ?? " You cannot change files right now. If the user asks for file changes, tell them to tick 'Let \(pet.name) change files in' and pick a folder."
-        appendChat(pet.name, "thinking…")
+        say(.pet, "", thinking: true)
         runChat(message: message, system: system, folder: folder)
     }
 
@@ -930,16 +896,18 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         do { try p.run(); agentTask = p } catch {
             setMood(.idle, for: 2)
-            replaceThinking(with: "I couldn't start Claude. Is the claude command line tool installed?")
+            replaceThinking(with: "I couldn't start Claude. Is the claude command line tool installed?", failed: true)
         }
     }
 
-    func replaceThinking(with text: String) {
-        let s = answerView.string, marker = "\(pet.name): thinking…\n"
-        if let r = s.range(of: marker, options: .backwards) {
-            answerView.string = s.replacingCharacters(in: r, with: "\(pet.name): \(text)\n")
-        } else { appendChat(pet.name, text) }
-        answerView.scrollToEndOfDocument(nil)
+    func replaceThinking(with text: String, failed: Bool = false) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            if let i = talk.messages.lastIndex(where: { $0.thinking }) {
+                talk.messages[i].text = text; talk.messages[i].thinking = false; talk.messages[i].failed = failed
+            } else {
+                talk.messages.append(.init(who: .pet, text: text, failed: failed))
+            }
+        }
     }
 
     func chatFinished(_ status: Int32, _ outData: Data, _ errData: Data, _ message: String) {
@@ -950,7 +918,7 @@ final class PetController: NSObject, NSMenuDelegate {
         if let id = json?["session_id"] as? String, !failed { chatSession = id }
         let errText = String(data: errData, encoding: .utf8) ?? ""
         let shown = failed ? "That didn't work. \(reply ?? errText.trimmingCharacters(in: .whitespacesAndNewlines))" : reply!
-        replaceThinking(with: shown)
+        replaceThinking(with: shown, failed: failed)
 
         let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/answers")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

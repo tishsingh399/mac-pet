@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 APP=MacPet.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 -framework AppKit Sources/main.swift -o "$APP/Contents/MacOS/MacPet"
+swiftc -O -swift-version 5 -target $(uname -m)-apple-macos14.0 -framework AppKit Sources/*.swift -o "$APP/Contents/MacOS/MacPet"
 "$APP/Contents/MacOS/MacPet" --selftest
 cp Sprites/egg.png Sprites/puppy.png Sprites/adult.png Sprites/adult_*.png "$APP/Contents/Resources/"
 # App icon from the sitting dog: pad to a transparent square, then scale (sips ships with macOS; no Pillow)
