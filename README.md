@@ -66,11 +66,11 @@ The app looks for these files, numbered from 0:
 
 ### Pomeranian starter set
 
-`Sprites/pomeranian/` holds a second dog: sleep, sit, typing and alert, two frames each, already named for the app.
+`Sprites/pomeranian/` holds a second dog: sleep, sit, typing and alert (two frames each) and an 8-frame walk, already named for the app.
 
-![Pomeranian sleeping, sitting, typing and alert](docs/pomeranian.png)
+![Pomeranian sleeping, sitting, typing, alert and walking](docs/pomeranian.png)
 
-It does not have walk or trick frames yet, so the build still uses Bee. Make the missing poses with the prompts below, then copy the whole set over the files in `Sprites/` and rebuild.
+It does not have the wave or trick frames yet (play bow, turn, jump, shake paw), so the build still uses Bee. Make the missing poses with the prompts below, then copy the whole set over the files in `Sprites/` and rebuild.
 
 ### Image prompt (one pose at a time)
 
