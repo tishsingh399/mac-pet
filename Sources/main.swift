@@ -37,6 +37,8 @@ struct Prefs {
     static var wanderOn: Bool { get { d.object(forKey: "wanderOn") as? Bool ?? false } set { d.set(newValue, forKey: "wanderOn") } }
     static var savedX: CGFloat? { get { d.object(forKey: "savedX") as? CGFloat } set { d.set(newValue, forKey: "savedX") } }
     static var savedY: CGFloat? { get { d.object(forKey: "savedY") as? CGFloat } set { d.set(newValue, forKey: "savedY") } }
+    /// Which pet's frames to use: "bee" (the Rottweiler in Sprites/) or a folder name under Sprites/.
+    static var skin: String { get { d.string(forKey: "petSkin") ?? "bee" } set { d.set(newValue, forKey: "petSkin") } }
     static var lastFolder: String? { get { d.string(forKey: "lastFolder") } set { d.set(newValue, forKey: "lastFolder") } }
 }
 
@@ -110,8 +112,23 @@ func logEvent(_ text: String) {
 
 // MARK: - Sprite loading
 
+/// Pets other than Bee live in Resources/pets/<name>/, copied there from Sprites/<name>/ by build.sh.
+func petSkins() -> [String] {
+    let dir = Bundle.main.resourceURL?.appendingPathComponent("pets")
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: dir?.path ?? "")) ?? []
+    return ["bee"] + names.filter { !$0.hasPrefix(".") }.sorted()
+}
+
+/// A frame from the chosen pet only. Nil when that pet has no such frame, so the caller can fall back
+/// to the pet's own sitting pose instead of borrowing another dog.
+func petFrameURL(_ name: String) -> URL? {
+    let skin = Prefs.skin
+    if skin == "bee" { return Bundle.main.url(forResource: name, withExtension: "png") }
+    return Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "pets/\(skin)")
+}
+
 func loadSprite(_ name: String) -> NSImage {
-    let url = Bundle.main.url(forResource: name, withExtension: "png")
+    let url = petFrameURL(name) ?? Bundle.main.url(forResource: name, withExtension: "png")   // egg and puppy stay shared
         ?? URL(fileURLWithPath: "Sprites/\(name).png")
     return NSImage(contentsOf: url) ?? NSImage(size: NSSize(width: 64, height: 64))
 }
@@ -294,7 +311,7 @@ final class PetController: NSObject, NSMenuDelegate {
         for pose in Pose.allCases {
             var frames: [(left: NSImage, right: NSImage)] = []
             var i = 0
-            while let url = Bundle.main.url(forResource: "adult_\(pose.rawValue)_\(i)", withExtension: "png"),
+            while let url = petFrameURL("adult_\(pose.rawValue)_\(i)"),
                   let img = NSImage(contentsOf: url) {
                 frames.append(pose.fromGif ? (flipped(img), img) : (img, flipped(img))); i += 1
             }
@@ -506,6 +523,14 @@ final class PetController: NSObject, NSMenuDelegate {
         menu.addItem(item("Take a walk", #selector(takeAWalk)))
         menu.addItem(item("Pet \(pet.name)", #selector(tapped)))
         menu.addItem(item("Rename…", #selector(rename)))
+        let pets = NSMenu()
+        for skin in petSkins() {
+            let i = item(skin == "bee" ? "Rottweiler (Bee)" : skin.capitalized, #selector(choosePet(_:)), on: skin == Prefs.skin)
+            i.representedObject = skin
+            pets.addItem(i)
+        }
+        let petItem = NSMenuItem(title: "Pet", action: nil, keyEquivalent: "")
+        menu.addItem(petItem); menu.setSubmenu(pets, for: petItem)
         menu.addItem(item("Bring to me", #selector(bringToMouse)))
         menu.addItem(.separator())
         let login = item("Open at login", #selector(toggleLogin))
@@ -532,6 +557,17 @@ final class PetController: NSObject, NSMenuDelegate {
     }
     @objc func toggleWater() { Prefs.waterOn.toggle(); scheduleWater() }
     @objc func toggleTabs() { Prefs.tabsOn.toggle() }
+
+    /// Switching pets reopens the app: every pose, size and the window frame come from the frames at launch.
+    @objc func choosePet(_ sender: NSMenuItem) {
+        guard let skin = sender.representedObject as? String, skin != Prefs.skin else { return }
+        Prefs.skin = skin
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
+        reopen.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? reopen.run()
+        NSApp.terminate(nil)
+    }
 
     @objc func rename() {
         let alert = NSAlert()

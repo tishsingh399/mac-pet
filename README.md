@@ -69,7 +69,9 @@ The app looks for these files, numbered from 0:
 
 ![Pomeranian sleeping, sitting, typing, alert and walking](docs/pomeranian.png)
 
-It does not have the wave or trick frames yet (play bow, turn, jump, shake paw), so the build still uses Bee. Make the missing poses with the prompts below, then copy the whole set over the files in `Sprites/` and rebuild.
+Pick it from the paw menu > **Pet**. Poses it doesn't have yet (wave, play bow, turn, jump, shake paw) use its own sitting frames, so it still does every trick with the hops and spins, just without a special pose.
+
+Any folder you add under `Sprites/` (for example `Sprites/cat/`, named the same way) shows up in that menu after `./build.sh`.
 
 ### Image prompt (one pose at a time)
 

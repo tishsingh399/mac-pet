@@ -8,6 +8,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 -target $(uname -m)-apple-macos14.0 -framework AppKit Sources/*.swift -o "$APP/Contents/MacOS/MacPet"
 "$APP/Contents/MacOS/MacPet" --selftest
 cp Sprites/egg.png Sprites/puppy.png Sprites/adult.png Sprites/adult_*.png "$APP/Contents/Resources/"
+# Other pets: each folder in Sprites/ becomes a choice in the paw menu > Pet
+for dir in Sprites/*/(N); do
+  mkdir -p "$APP/Contents/Resources/pets/${dir:t}" && cp "$dir"*.png "$APP/Contents/Resources/pets/${dir:t}/"
+done
 # App icon from the sitting dog: pad to a transparent square, then scale (sips ships with macOS; no Pillow)
 mkdir -p icon.iconset
 side=$(sips -g pixelWidth -g pixelHeight Sprites/adult_idle_0.png | awk '/pixel/{if($2>m)m=$2}END{print m}')
