@@ -14,7 +14,7 @@ A pixel-art Rottweiler named Bee who lives on your Mac desktop. She sits, sleeps
 The build script expects the folder at `~/mac-pet`, because the app writes its log and answers there.
 
 ```bash
-git clone https://github.com/tinaasiingh-bt/mac-pet.git ~/mac-pet
+git clone https://github.com/tishsingh399/mac-pet.git ~/mac-pet
 cd ~/mac-pet
 ./build.sh
 open MacPet.app
