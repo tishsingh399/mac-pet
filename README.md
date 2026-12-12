@@ -101,8 +101,14 @@ Crisp hard pixel edges, limited palette, no shadow, no floor, no text. Seamless 
 
 Pull evenly spaced frames out of the video (8 for a walk, 4 for a trick), remove the magenta, and crop every frame in a set by the same box so the feet stay on the bottom edge.
 
-## Optional: talk to Bee with Claude Code
+## Optional: talk to Bee like Claude
 
-If you have the `claude` command line tool installed, right-click Bee and choose **Talk to Bee**. Paste or dictate a request, pick a folder, and press **Do it**. Bee runs Claude Code in that folder and shows the answer in a speech bubble. Answers are saved to `~/mac-pet/answers`.
+If you have the `claude` command line tool installed, right-click Bee and choose **Talk to Bee**. Type or dictate, then press Return. Bee keeps one ongoing conversation with Claude, so follow-up questions work, and the full reply shows in the panel. **New chat** starts over.
+
+- **Dog commands** such as "sit", "go for a walk" or "play dead" only work when that is the whole message. Anything longer goes to Claude.
+- **Save as note** sends what you typed, or the best point from the chat, to Burn Notes. You can also say "save that as a note". This needs the Burn Notes app and its Claude connection named `burn-notes`.
+- **Changing files** is off by default. Tick "Let Bee change files in" and pick a folder when you want Claude to edit files there.
+
+Every reply is also saved to `~/mac-pet/answers`.
 
 To make Bee react when Claude Code finishes or needs you, point Claude Code hooks at `macpet-hook.sh` with `done`, `waiting` or `error`.

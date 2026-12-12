@@ -3,8 +3,8 @@
 //
 // v2 (2026-10-08): follows your cursor, reacts to keystrokes, mochi stretch on drag,
 // water reminders, low-battery warning, too-many-tabs nag, Pomodoro timer,
-// macpet:// URL events from Claude Code hooks, and "Ask the dog…" which runs a
-// Claude Code prompt in a folder you pick and reports back in a speech bubble.
+// macpet:// URL events from Claude Code hooks, and "Talk to Bee": one ongoing Claude
+// conversation that can save notes to Burn Notes and, if allowed, change files in a folder.
 
 import AppKit
 import IOKit.ps
@@ -716,12 +716,15 @@ final class PetController: NSObject, NSMenuDelegate {
         }
     }
 
-    // MARK: Talk to Bee — dictate (Wispr Flow) or paste, then "Do it" or "Save as note"
+    // MARK: Talk to Bee · one ongoing Claude conversation. Dictate (Wispr Flow) or type, press Return.
     var talkPanel: NSPanel?
-    var transcriptView: NSTextView!
-    var answerView: NSTextView!
+    var transcriptView: NSTextView!   // what you say
+    var answerView: NSTextView!       // the whole conversation
     var folderLabel: NSTextField!
+    var filesBox: NSButton!
+    var chatSession: String?          // Claude session id; nil starts a new chat
     var notesFolder: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/Bee notes") }
+    var chatHome: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/chat") }
 
     @objc func openTalkPanel() {
         if talkPanel == nil { buildTalkPanel() }
@@ -731,23 +734,20 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     func buildTalkPanel() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 540),
                             styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         panel.title = "Talk to \(pet.name)"
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
+        panel.minSize = NSSize(width: 420, height: 380)
         panel.center()
         let content = NSView(frame: panel.contentView!.bounds)
         content.autoresizingMask = [.width, .height]
         panel.contentView = content
 
-        func label(_ text: String, y: CGFloat, size: CGFloat = 11, color: NSColor = .secondaryLabelColor) -> NSTextField {
-            let l = NSTextField(labelWithString: text); l.font = .systemFont(ofSize: size); l.textColor = color
-            l.frame = NSRect(x: 14, y: y, width: 300, height: 16); l.autoresizingMask = [.minYMargin]; return l
-        }
-        func textBox(y: CGFloat, h: CGFloat, editable: Bool) -> (NSScrollView, NSTextView) {
-            let sv = NSScrollView(frame: NSRect(x: 14, y: y, width: 432, height: h))
+        func textBox(_ frame: NSRect, editable: Bool) -> (NSScrollView, NSTextView) {
+            let sv = NSScrollView(frame: frame)
             sv.hasVerticalScroller = true; sv.borderType = .bezelBorder
             let tv = NSTextView(frame: sv.contentView.bounds)
             tv.isEditable = editable; tv.isRichText = false; tv.font = .systemFont(ofSize: 13)
@@ -757,167 +757,224 @@ final class PetController: NSObject, NSMenuDelegate {
             return (sv, tv)
         }
 
-        content.addSubview(label("Say it or paste it. Wispr Flow types straight into this box.", y: 396))
-        let (tsv, tv) = textBox(y: 236, h: 156, editable: true)
-        tsv.autoresizingMask = [.width, .minYMargin]
+        let (csv, cv) = textBox(NSRect(x: 14, y: 164, width: 452, height: 362), editable: false)
+        csv.autoresizingMask = [.width, .height]
+        cv.isSelectable = true
+        content.addSubview(csv); answerView = cv
+        answerView.string = "Talk to me like you would talk to Claude. I remember the whole chat until you press New chat.\nSay \"save that as a note\" and it goes to Burn Notes.\n"
+
+        let (tsv, tv) = textBox(NSRect(x: 14, y: 74, width: 452, height: 82), editable: true)
+        tsv.autoresizingMask = [.width]
         content.addSubview(tsv); transcriptView = tv
 
-        folderLabel = label("Folder: \(Prefs.lastFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "none chosen")", y: 212, color: .labelColor)
-        folderLabel.frame.size.width = 320
+        filesBox = NSButton(checkboxWithTitle: "Let \(pet.name) change files in", target: self, action: #selector(toggleFiles))
+        filesBox.frame = NSRect(x: 14, y: 46, width: 200, height: 20)
+        filesBox.state = .off   // off by default: plain chat never touches files
+        content.addSubview(filesBox)
+        folderLabel = NSTextField(labelWithString: folderText())
+        folderLabel.frame = NSRect(x: 214, y: 48, width: 252, height: 16)
+        folderLabel.autoresizingMask = [.width]; folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.textColor = .secondaryLabelColor; folderLabel.font = .systemFont(ofSize: 11)
         content.addSubview(folderLabel)
-        let choose = NSButton(title: "Choose folder…", target: self, action: #selector(chooseFolder))
-        choose.frame = NSRect(x: 336, y: 206, width: 110, height: 28); choose.autoresizingMask = [.minXMargin, .minYMargin]
-        choose.bezelStyle = .rounded; choose.controlSize = .small
-        content.addSubview(choose)
 
-        let doIt = NSButton(title: "Do it", target: self, action: #selector(doItFromPanel))
-        doIt.frame = NSRect(x: 14, y: 172, width: 90, height: 30); doIt.bezelStyle = .rounded; doIt.keyEquivalent = "\r"
-        doIt.autoresizingMask = [.minYMargin]
+        let send = NSButton(title: "Send", target: self, action: #selector(doItFromPanel))
+        send.frame = NSRect(x: 14, y: 10, width: 90, height: 30); send.bezelStyle = .rounded; send.keyEquivalent = "\r"
         let note = NSButton(title: "Save as note", target: self, action: #selector(saveNoteFromPanel))
-        note.frame = NSRect(x: 110, y: 172, width: 120, height: 30); note.bezelStyle = .rounded
-        note.autoresizingMask = [.minYMargin]
-        let clear = NSButton(title: "Clear", target: self, action: #selector(clearPanel))
-        clear.frame = NSRect(x: 236, y: 172, width: 70, height: 30); clear.bezelStyle = .rounded
-        clear.autoresizingMask = [.minYMargin]
-        content.addSubview(doIt); content.addSubview(note); content.addSubview(clear)
-
-        content.addSubview(label("\(pet.name) says", y: 150))
-        let (asv, av) = textBox(y: 14, h: 132, editable: false)
-        asv.autoresizingMask = [.width, .height]
-        content.addSubview(asv); answerView = av
+        note.frame = NSRect(x: 110, y: 10, width: 120, height: 30); note.bezelStyle = .rounded
+        let fresh = NSButton(title: "New chat", target: self, action: #selector(clearPanel))
+        fresh.frame = NSRect(x: 236, y: 10, width: 100, height: 30); fresh.bezelStyle = .rounded
+        content.addSubview(send); content.addSubview(note); content.addSubview(fresh)
         talkPanel = panel
     }
 
+    func folderText() -> String {
+        Prefs.lastFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "(no folder yet)"
+    }
+    @objc func toggleFiles() {
+        if filesBox.state == .on, Prefs.lastFolder == nil { chooseFolder() }
+        if Prefs.lastFolder == nil { filesBox.state = .off }
+    }
     @objc func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.message = "Which folder should \(pet.name) work in?"
+        panel.message = "Which folder may \(pet.name) change files in?"
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         panel.prompt = "Use this folder"
         if let last = Prefs.lastFolder { panel.directoryURL = URL(fileURLWithPath: last) }
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         Prefs.lastFolder = folder.path
-        folderLabel.stringValue = "Folder: \((folder.path as NSString).abbreviatingWithTildeInPath)"
+        folderLabel?.stringValue = folderText()
     }
-    @objc func clearPanel() { transcriptView.string = ""; answerView.string = "" }
+    @objc func clearPanel() {
+        chatSession = nil; transcriptView.string = ""
+        answerView.string = "New chat. I have forgotten the last one.\n"
+    }
 
-    /// Pet commands Bee understands without Claude. Returns the reply, or nil if it is a work task.
+    /// Dog commands only fire when the whole message is one of these phrases, so
+    /// "walk me through this" goes to Claude instead of sending Bee for a walk.
+    static let petPhrases: [String: String] = {
+        var m: [String: String] = [:]
+        let groups: [String: [String]] = [
+            "walk": ["walk", "go for a walk", "take a walk", "go walk"],
+            "dead": ["play dead"], "jump": ["jump", "backflip", "do a backflip"],
+            "spin": ["spin", "turn around"], "bow": ["bow", "play bow"],
+            "shake": ["shake", "paw", "shake paw", "high five"], "zoom": ["zoomies", "do zoomies"],
+            "speak": ["speak", "bark", "say something"], "trick": ["trick", "do a trick"],
+            "sleep": ["sleep", "nap", "go to sleep", "go to bed", "take a nap"],
+            "sit": ["sit", "stay", "wake up"], "come": ["come here", "come to me", "over here"],
+            "love": ["good dog", "good boy", "good girl", "love you", "i love you"],
+            "pomodoro": ["pomodoro", "start pomodoro", "focus timer", "start timer"],
+            "stoptimer": ["stop timer", "stop pomodoro", "cancel timer"],
+            "quiet": ["quiet", "shh", "be quiet"],
+            "water": ["remind me to drink water", "water reminder", "water reminders on"],
+        ]
+        for (k, phrases) in groups { for p in phrases { m[p] = k } }
+        return m
+    }()
+    static func petAction(_ raw: String, name: String) -> String? {
+        var t = raw.lowercased().map { $0.isLetter || $0 == " " || $0 == "'" ? $0 : " " }
+            .reduce(into: "") { $0.append($1) }
+        t = t.split(separator: " ").joined(separator: " ")
+        let n = name.lowercased()
+        if t.hasPrefix(n + " ") { t.removeFirst(n.count + 1) }
+        if t.hasSuffix(" please") { t.removeLast(7) }
+        return petPhrases[t]
+    }
     func petCommand(_ raw: String) -> String? {
-        let t = raw.lowercased()
-        func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
-        if has("walk", "stroll", "stretch your legs") { takeAWalk(); return "off for a walk" }
-        if has("play dead") { doTrick(.playDead); return "x x" }
-        if has("backflip", "jump") { doTrick(.jump); return "hup!" }
-        if has("spin", "turn around") { doTrick(.spin); return "wheee" }
-        if has("bow") { doTrick(.bow); return "play?" }
-        if has("shake", "paw", "high five") { doTrick(.shake); return "high five" }
-        if has("zoom") { doTrick(.zoomies); return "ZOOM" }
-        if has("speak", "bark", "say something") { doTrick(.speak); return "WOOF WOOF" }
-        if has("trick") { doTrick(Trick.allCases.randomElement()!); return "ta-da" }
-        if has("sleep", "nap", "bed") { setMood(.sleeping, for: 60); view.say("z z z", for: 3); return "napping" }
-        if has("sit", "stay", "wake up") { setMood(.idle, for: 10); poseOverride = nil; return "sitting" }
-        if has("come here", "come to me", "over here") { bringToMouse(); return "here!" }
-        if has("good dog", "good boy", "good girl", "love you") { tapped(); return "♥" }
-        if has("pomodoro", "focus timer", "start timer") { startPomodoro(); return "focus · 25 min" }
-        if has("stop timer", "stop pomodoro", "cancel timer") { stopPomodoro(); return "timer off" }
-        if has("quiet", "shh", "be quiet") { Prefs.waterOn = false; scheduleWater(); return "ok, no reminders" }
-        if has("remind me to drink", "water reminder") { Prefs.waterOn = true; scheduleWater(); return "water reminders on" }
-        return nil
+        switch Self.petAction(raw, name: pet.name) {
+        case "walk": takeAWalk(); return "off for a walk"
+        case "dead": doTrick(.playDead); return "x x"
+        case "jump": doTrick(.jump); return "hup!"
+        case "spin": doTrick(.spin); return "wheee"
+        case "bow": doTrick(.bow); return "play?"
+        case "shake": doTrick(.shake); return "high five"
+        case "zoom": doTrick(.zoomies); return "ZOOM"
+        case "speak": doTrick(.speak); return "WOOF WOOF"
+        case "trick": doTrick(Trick.allCases.randomElement()!); return "ta-da"
+        case "sleep": setMood(.sleeping, for: 60); view.say("z z z", for: 3); return "napping"
+        case "sit": setMood(.idle, for: 10); poseOverride = nil; return "sitting"
+        case "come": bringToMouse(); return "here!"
+        case "love": tapped(); return "♥"
+        case "pomodoro": startPomodoro(); return "focus · 25 min"
+        case "stoptimer": stopPomodoro(); return "timer off"
+        case "quiet": Prefs.waterOn = false; scheduleWater(); return "ok, no reminders"
+        case "water": Prefs.waterOn = true; scheduleWater(); return "water reminders on"
+        default: return nil
+        }
+    }
+
+    func appendChat(_ who: String, _ text: String) {
+        let sep = answerView.string.isEmpty || answerView.string.hasSuffix("\n\n") ? "" : "\n"
+        answerView.string += "\(sep)\(who): \(text)\n"
+        answerView.scrollToEndOfDocument(nil)
     }
 
     @objc func doItFromPanel() {
         let text = transcriptView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { answerView.string = "Say or paste something first."; return }
-        if text.count < 60, let reply = petCommand(text) { answerView.string = reply; return }
-        guard let f = Prefs.lastFolder else { answerView.string = "Choose a folder for me to work in first."; chooseFolder(); return }
-        answerView.string = "on it…"
-        let prompt = "You are \(pet.name), a desktop companion. The following is a dictated transcript; it may have speech-to-text errors. Work out what they want and do it in this folder. Reply briefly, plain words, no markdown headers.\n\nTranscript:\n\(text)"
-        runAgent(prompt: prompt, in: URL(fileURLWithPath: f))
+        guard !text.isEmpty else { return }
+        transcriptView.string = ""
+        appendChat("You", text)
+        if let reply = petCommand(text) { appendChat(pet.name, reply); return }
+        sendToClaude(text)
     }
 
     @objc func saveNoteFromPanel() {
         let text = transcriptView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { answerView.string = "Say or paste something first."; return }
-        try? FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH.mm"
-        let file = notesFolder.appendingPathComponent("\(df.string(from: Date())) note.md")
-        try? "# Note · \(df.string(from: Date()))\n\n## Transcript\n\n\(text)\n".write(to: file, atomically: true, encoding: .utf8)
-        lastAnswerURL = file
-        answerView.string = "saved raw transcript · tidying it up…"
-        let prompt = "The file '\(file.lastPathComponent)' in this folder holds a dictated transcript under '## Transcript'. Fix speech-to-text errors, then APPEND a '## Notes' section to the same file: clear bullet points, decisions, and a '## To do' list of any actions mentioned. Keep the speaker's words where they are clear. Do not delete the transcript. Reply with just the bullet points you wrote."
-        runAgent(prompt: prompt, in: notesFolder)
+        transcriptView.string = ""
+        if !text.isEmpty { appendChat("You (note)", text) }
+        let what = text.isEmpty ? "the most useful point from our chat so far" : "this:\n\n\(text)"
+        sendToClaude("Save \(what)\n\nas a note in Burn Notes with add_note. Fix speech-to-text errors, keep my words. One note per separate to-do. Then tell me in one line what you saved.")
     }
 
-    // MARK: "Ask the dog…" runs a Claude Code prompt in a chosen folder
-    @objc func askTheDog() {
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSOpenPanel()
-        panel.message = "Which folder should \(pet.name) work in?"
-        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
-        panel.prompt = "Use this folder"
-        if let last = Prefs.lastFolder { panel.directoryURL = URL(fileURLWithPath: last) }
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        Prefs.lastFolder = folder.path
-
-        let alert = NSAlert()
-        alert.messageText = "Ask \(pet.name)"
-        alert.informativeText = "Runs Claude Code in \(folder.lastPathComponent). The answer comes back as a speech bubble and is saved to ~/mac-pet/answers."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 72))
-        field.placeholderString = "e.g. summarise what changed in this folder this week"
-        field.cell?.wraps = true
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Go")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let prompt = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
-        runAgent(prompt: prompt, in: folder)
+    func sendToClaude(_ message: String) {
+        guard agentTask == nil else { appendChat(pet.name, "still thinking about the last one…"); return }
+        let folder = filesBox?.state == .on ? Prefs.lastFolder : nil
+        try? FileManager.default.createDirectory(at: chatHome, withIntermediateDirectories: true)
+        var system = "You are \(pet.name), a friendly pixel-art dog who lives on the user's Mac desktop and helps them, chatting through a small panel. Messages are often dictated, so quietly fix obvious speech-to-text errors. Reply in plain short sentences, no markdown headers or tables. When the user asks you to save, note or remember something, call the add_note tool (Burn Notes) with a short clear note under 500 characters, one note per separate item."
+        system += folder.map { " You may read and change files in \($0)." }
+            ?? " You cannot change files right now. If the user asks for file changes, tell them to tick 'Let \(pet.name) change files in' and pick a folder."
+        appendChat(pet.name, "thinking…")
+        runChat(message: message, system: system, folder: folder)
     }
 
-    func runAgent(prompt: String, in folder: URL) {
-        agentTask?.terminate()
+    func runChat(message: String, system: String, folder: String?) {
         setMood(.working, for: 3600)
         view.say("on it…", for: 3)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "claude -p --permission-mode acceptEdits --output-format text \"$MACPET_PROMPT\""]
+        // -l so the user's PATH finds `claude`. Values travel in env vars, never spliced into the command.
+        p.arguments = ["-lc", """
+            a=(-p --output-format json --append-system-prompt "$MACPET_SYS" --allowedTools mcp__burn-notes__add_note mcp__burn-notes__list_notes)
+            [[ -n $MACPET_RESUME ]] && a+=(--resume "$MACPET_RESUME")
+            [[ -n $MACPET_DIR ]] && a+=(--permission-mode acceptEdits --add-dir "$MACPET_DIR")
+            print -r -- "$MACPET_PROMPT" | claude "${a[@]}"
+            """]
         var env = ProcessInfo.processInfo.environment
-        env["MACPET_PROMPT"] = prompt
+        env["MACPET_PROMPT"] = message; env["MACPET_SYS"] = system
+        env["MACPET_RESUME"] = chatSession ?? ""; env["MACPET_DIR"] = folder ?? ""
         p.environment = env
-        p.currentDirectoryURL = folder
+        p.currentDirectoryURL = chatHome   // fixed home so --resume always finds the chat
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err
-        p.terminationHandler = { [weak self] proc in
-            let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let errText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.agentTask = nil
-                let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/answers")
-                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                let file = dir.appendingPathComponent("\(stamp).md")
-                let body = "# \(prompt)\n\nFolder: \(folder.path)\n\n\(text)\n\(errText.isEmpty ? "" : "\n---\nstderr:\n\(errText)")"
-                try? body.write(to: file, atomically: true, encoding: .utf8)
-                self.lastAnswerURL = file
-                if self.talkPanel?.isVisible == true {
-                    self.answerView.string = proc.terminationStatus == 0 ? text.trimmingCharacters(in: .whitespacesAndNewlines) : "That didn't work.\n\(errText)"
-                }
-                if proc.terminationStatus == 0 {
-                    self.setMood(.celebrating, for: 3); self.hopVelocity = 8
-                    self.play("Pop")
-                    let first = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    self.view.say(String(first.prefix(110)) + (first.count > 110 ? "… (menu → Open last answer)" : ""), for: 12)
-                } else {
-                    self.setMood(.idle, for: 2)
-                    self.play("Basso")
-                    self.view.say("that didn't work · see last answer", for: 6)
-                }
+        var outData = Data(), errData = Data()
+        let reads = DispatchGroup()
+        // Drain both pipes while Claude runs; reading only at exit hangs once a reply fills the pipe.
+        for (pipe, isOut) in [(out, true), (err, false)] {
+            reads.enter()
+            DispatchQueue.global().async {
+                let d = pipe.fileHandleForReading.readDataToEndOfFile()
+                DispatchQueue.main.async { if isOut { outData = d } else { errData = d }; reads.leave() }
             }
         }
-        do { try p.run(); agentTask = p } catch {
-            agentTask = nil; setMood(.idle, for: 2)
-            view.say("couldn't start claude", for: 5)
+        p.terminationHandler = { [weak self] proc in
+            reads.notify(queue: .main) { self?.chatFinished(proc.terminationStatus, outData, errData, message) }
         }
+        do { try p.run(); agentTask = p } catch {
+            setMood(.idle, for: 2)
+            replaceThinking(with: "I couldn't start Claude. Is the claude command line tool installed?")
+        }
+    }
+
+    func replaceThinking(with text: String) {
+        let s = answerView.string, marker = "\(pet.name): thinking…\n"
+        if let r = s.range(of: marker, options: .backwards) {
+            answerView.string = s.replacingCharacters(in: r, with: "\(pet.name): \(text)\n")
+        } else { appendChat(pet.name, text) }
+        answerView.scrollToEndOfDocument(nil)
+    }
+
+    func chatFinished(_ status: Int32, _ outData: Data, _ errData: Data, _ message: String) {
+        agentTask = nil
+        let json = (try? JSONSerialization.jsonObject(with: outData)) as? [String: Any]
+        let reply = (json?["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failed = status != 0 || reply == nil || (json?["is_error"] as? Bool ?? false)
+        if let id = json?["session_id"] as? String, !failed { chatSession = id }
+        let errText = String(data: errData, encoding: .utf8) ?? ""
+        let shown = failed ? "That didn't work. \(reply ?? errText.trimmingCharacters(in: .whitespacesAndNewlines))" : reply!
+        replaceThinking(with: shown)
+
+        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/answers")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let file = dir.appendingPathComponent("\(stamp).md")
+        try? "# \(message)\n\n\(shown)\n".write(to: file, atomically: true, encoding: .utf8)
+        lastAnswerURL = file
+
+        if failed {
+            setMood(.idle, for: 2); play("Basso"); view.say("that didn't work", for: 6)
+        } else {
+            setMood(.celebrating, for: 3); hopVelocity = 8; play("Pop")
+            if talkPanel?.isVisible != true { view.say(String(shown.prefix(110)) + (shown.count > 110 ? "…" : ""), for: 12) }
+        }
+    }
+    static func selfTest() {
+        let cases: [(String, String?)] = [("walk", "walk"), ("Bee, go for a walk please!", "walk"), ("Walk me through this", nil),
+            ("embedded systems", nil), ("good dog", "love"), ("sit", "sit"), ("what should I sit down and do today", nil)]
+        for (input, want) in cases {
+            let got = petAction(input, name: "Bee")
+            assert(got == want, "petAction(\(input)) = \(got ?? "nil"), want \(want ?? "nil")")
+            if got != want { print("FAIL", input); exit(1) }
+        }
+        print("selftest ok")
     }
     @objc func openNotes() {
         try? FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
@@ -1148,6 +1205,7 @@ final class PetController: NSObject, NSMenuDelegate {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var controller: PetController?
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--selftest") { PetController.selfTest(); exit(0) }
         controller = PetController()
         // --grow (test): skip to the next stage on launch, same as the menu item.
         if CommandLine.arguments.contains("--grow") { controller?.growNow() }

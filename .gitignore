@@ -6,3 +6,4 @@ events.log
 *.bak-*
 Sprites/raw_*
 .DS_Store
+chat/
