@@ -1,0 +1,100 @@
+# MacPet
+
+A pixel-art Rottweiler named Bee who lives on your Mac desktop. She sits, sleeps with a "z z z" bubble when you are idle, watches you type, goes for a walk every hour, and does tricks when you double-click her.
+
+![Bee sitting, sleeping, walking and jumping](docs/preview.png)
+
+## What you need
+
+- A Mac on macOS 14 or later
+- Apple's Command Line Tools (no Xcode needed). Install them with `xcode-select --install`
+- Python 3 with Pillow, used once per build to make the app icon. Install it with `pip3 install pillow`
+
+## Build and run
+
+The build script expects the folder at `~/mac-pet`, because the app writes its log and answers there.
+
+```bash
+git clone https://github.com/tinaasiingh-bt/mac-pet.git ~/mac-pet
+cd ~/mac-pet
+./build.sh
+open MacPet.app
+```
+
+`build.sh` compiles the app, signs it, and copies it to `~/Applications`, so Spotlight finds it as "MacPet" after the first build.
+
+Bee has no Dock icon. Look for the paw in the menu bar to reach every setting.
+
+## Permissions macOS will ask for
+
+- **Accessibility**, so Bee can react when you type. Turn it on in System Settings > Privacy & Security > Accessibility.
+- **Automation** for Chrome or Safari, so Bee can nag you when you have more than 25 tabs open.
+
+Both are optional. Bee works without them and skips those tricks.
+
+The build signs the app with a stable identity called "MacPet Dev" if you have one in your keychain. Without it the app is signed ad hoc, and macOS may forget the Accessibility grant after each rebuild, so you turn it on again.
+
+## Things Bee does
+
+- Idle sit, sleep, and a typing pose while you work
+- Hourly walk with a "stand up and stretch" nudge, a water reminder every 45 minutes, battery warnings at 20, 10 and 5 percent
+- A 25/5 Pomodoro timer with a countdown in the menu bar
+- Tricks: jump, spin, play bow, shake paw, play dead, zoomies, speak
+- Drag her anywhere and she stays there next time
+
+## Make your own dog
+
+You can swap Bee for any dog, for example a Pomeranian. Generate new frames with the prompts below, save them in `Sprites/` with the same file names, and run `./build.sh` again.
+
+Every frame must follow the same rules, or the dog jumps around between frames:
+
+- 192 x 192 pixels, transparent background (or flat magenta #FF00FF that you remove afterwards)
+- Dog facing right, feet on the same bottom line in every frame, no shadow, no floor
+- Same size, same pixel scale and same outfit in every frame
+
+The app looks for these files, numbered from 0:
+
+| Pose | File names | Frames |
+|---|---|---|
+| Sit (idle) | `adult_idle_0` to `_1` | 2 |
+| Sleep | `adult_sleep_0` to `_1` | 2 |
+| Typing along | `adult_type_0` to `_1` | 2 |
+| Alert | `adult_alert_0` | 1 |
+| Wave | `adult_wave_0` | 1 |
+| Walk | `adult_walk_0` to `_7` | 8 |
+| Play bow, turn, jump, shake paw | `adult_bow_`, `adult_turn_`, `adult_jump_`, `adult_shake_` 0 to 3 | 4 each |
+
+### Image prompt (one pose at a time)
+
+```text
+Pixel art sprite sheet of a [BREED, e.g. Rottweiler / Pomeranian] wearing [OUTFIT, e.g. red goggles and a blue collar with a red heart tag].
+[N] frames in one horizontal row, each frame 192 x 192 pixels, evenly spaced with a clear gap between frames.
+Pose: [POSE, e.g. a full walk cycle, side view facing right].
+The dog faces right in every frame, same size, same pixel scale, feet on the same baseline.
+Flat solid #FF00FF background, no shadow, no floor, no text, crisp hard pixel edges, no anti-aliasing, limited palette.
+```
+
+Poses to ask for, one sheet each:
+
+- **Walk:** 8-frame walk cycle, legs alternating, tail moving, head bobbing slightly
+- **Sit:** 2 frames sitting, the second one blinking or with the tail moved
+- **Sleep:** 2 frames curled up asleep, the second with a slight breathing change
+- **Typing:** 2 frames sitting, head tilted, watching something
+- **Play bow, turn, jump, shake paw:** 4 frames each, start and end in the sitting pose
+
+### Video prompt (for a smooth loop you cut into frames)
+
+```text
+Pixel art animation, side view, of a [BREED] wearing [OUTFIT], facing right, on a flat solid #FF00FF background.
+The dog [ACTION, e.g. walks in place in a smooth loop / jumps once and lands / curls up and sleeps, breathing slowly].
+Camera locked, no zoom, no pan, dog stays in the centre with feet on the same line.
+Crisp hard pixel edges, limited palette, no shadow, no floor, no text. Seamless loop, 2 seconds.
+```
+
+Pull evenly spaced frames out of the video (8 for a walk, 4 for a trick), remove the magenta, and crop every frame in a set by the same box so the feet stay on the bottom edge.
+
+## Optional: talk to Bee with Claude Code
+
+If you have the `claude` command line tool installed, right-click Bee and choose **Talk to Bee**. Paste or dictate a request, pick a folder, and press **Do it**. Bee runs Claude Code in that folder and shows the answer in a speech bubble. Answers are saved to `~/mac-pet/answers`.
+
+To make Bee react when Claude Code finishes or needs you, point Claude Code hooks at `macpet-hook.sh` with `done`, `waiting` or `error`.

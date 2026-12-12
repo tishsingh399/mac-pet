@@ -1,0 +1,8 @@
+MacPet.app/
+icon.iconset/
+.sign/
+answers/
+events.log
+*.bak-*
+Sprites/raw_*
+.DS_Store
