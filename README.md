@@ -8,7 +8,6 @@ A pixel-art Rottweiler named Bee who lives on your Mac desktop. She sits, sleeps
 
 - A Mac on macOS 14 or later
 - Apple's Command Line Tools (no Xcode needed). Install them with `xcode-select --install`
-- Python 3 with Pillow, used once per build to make the app icon. Install it with `pip3 install pillow`
 
 ## Build and run
 

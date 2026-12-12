@@ -8,15 +8,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 -framework AppKit Sources/main.swift -o "$APP/Contents/MacOS/MacPet"
 "$APP/Contents/MacOS/MacPet" --selftest
 cp Sprites/egg.png Sprites/puppy.png Sprites/adult.png Sprites/adult_*.png "$APP/Contents/Resources/"
-# App icon from the sitting dog
-python3 - <<'PY'
-from PIL import Image
-im=Image.open("Sprites/adult_idle_0.png"); s=max(im.size); c=Image.new("RGBA",(s,s),(0,0,0,0)); c.paste(im,((s-im.width)//2,s-im.height),im)
-import os; os.makedirs("icon.iconset",exist_ok=True)
-for n in (16,32,64,128,256,512,1024):
-    c.resize((n,n),Image.LANCZOS).save(f"icon.iconset/icon_{n}x{n}.png")
-    if n>16: c.resize((n,n),Image.LANCZOS).save(f"icon.iconset/icon_{n//2}x{n//2}@2x.png")
-PY
+# App icon from the sitting dog: pad to a transparent square, then scale (sips ships with macOS; no Pillow)
+mkdir -p icon.iconset
+side=$(sips -g pixelWidth -g pixelHeight Sprites/adult_idle_0.png | awk '/pixel/{if($2>m)m=$2}END{print m}')
+sips -p $side $side Sprites/adult_idle_0.png --out icon.iconset/square.png >/dev/null
+for n in 16 32 128 256 512; do
+  sips -z $n $n icon.iconset/square.png --out icon.iconset/icon_${n}x${n}.png >/dev/null
+  sips -z $((n*2)) $((n*2)) icon.iconset/square.png --out icon.iconset/icon_${n}x${n}@2x.png >/dev/null
+done
+rm icon.iconset/square.png
 iconutil -c icns icon.iconset -o "$APP/Contents/Resources/MacPet.icns" && rm -rf icon.iconset
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
