@@ -1,6 +1,6 @@
 # MacPet
 
-A pixel-art Rottweiler named Bee who lives on your Mac desktop. She sits, sleeps with a "z z z" bubble when you are idle, watches you type, goes for a walk every hour, and does tricks when you double-click her.
+A pixel-art Rottweiler named Bee who lives on your Mac desktop. She sits, sleeps with a "z z z" bubble when you are idle, goes for a walk every hour, and does tricks when you double-click her.
 
 ![Bee sitting, sleeping, walking and jumping](docs/preview.png)
 
@@ -26,16 +26,15 @@ Bee has no Dock icon. Look for the paw in the menu bar to reach every setting.
 
 ## Permissions macOS will ask for
 
-- **Accessibility**, so Bee can react when you type. Turn it on in System Settings > Privacy & Security > Accessibility.
-- **Automation** for Chrome or Safari, so Bee can nag you when you have more than 25 tabs open.
+- **Automation** for Chrome or Safari, so Bee can nag you when you have more than 25 tabs open. It's optional: without it Bee skips that trick.
 
-Both are optional. Bee works without them and skips those tricks.
+Bee doesn't watch your keyboard, so she never asks for Accessibility.
 
-The build signs the app with a stable identity called "MacPet Dev" if you have one in your keychain. Without it the app is signed ad hoc, and macOS may forget the Accessibility grant after each rebuild, so you turn it on again.
+The build signs the app with a stable identity called "MacPet Dev" if you have one in your keychain. Without it the app is signed ad hoc, and macOS may ask for the Automation permission again after each rebuild.
 
 ## Things Bee does
 
-- Idle sit, sleep, and a typing pose while you work
+- Idle sit and sleep, and a typing pose while Claude works on something for you
 - Hourly walk with a "stand up and stretch" nudge, a water reminder every 45 minutes, battery warnings at 20, 10 and 5 percent
 - A 25/5 Pomodoro timer with a countdown in the menu bar
 - Tricks: jump, spin, play bow, shake paw, play dead, zoomies, speak
@@ -57,7 +56,7 @@ The app looks for these files, numbered from 0:
 |---|---|---|
 | Sit (idle) | `adult_idle_0` to `_1` | 2 |
 | Sleep | `adult_sleep_0` to `_1` | 2 |
-| Typing along | `adult_type_0` to `_1` | 2 |
+| Working (while Claude works) | `adult_type_0` to `_1` | 2 |
 | Alert | `adult_alert_0` | 1 |
 | Wave | `adult_wave_0` | 1 |
 | Walk | `adult_walk_0` to `_7` | 8 |

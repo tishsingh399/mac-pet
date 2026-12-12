@@ -1,7 +1,7 @@
 // MacPet · a desktop companion that hatches from an egg and grows while your Mac is awake.
 // Native AppKit, no dependencies. Build with ./build.sh, then open MacPet.app.
 //
-// v2 (2026-10-08): follows your cursor, reacts to keystrokes, mochi stretch on drag,
+// v2 (2026-10-08): follows your cursor, mochi stretch on drag,
 // water reminders, low-battery warning, too-many-tabs nag, Pomodoro timer,
 // macpet:// URL events from Claude Code hooks, and "Talk to Bee": one ongoing Claude
 // conversation that can save notes to Burn Notes and, if allowed, change files in a folder.
@@ -32,7 +32,6 @@ struct Prefs {
     static var tabsOn: Bool { get { d.object(forKey: "tabsOn") as? Bool ?? true } set { d.set(newValue, forKey: "tabsOn") } }
     static var tabLimit: Int { get { d.integer(forKey: "tabLimit") == 0 ? 25 : d.integer(forKey: "tabLimit") } set { d.set(newValue, forKey: "tabLimit") } }
     static var soundOn: Bool { get { d.object(forKey: "soundOn") as? Bool ?? false } set { d.set(newValue, forKey: "soundOn") } }
-    static var keysOn: Bool { get { d.object(forKey: "keysOn") as? Bool ?? true } set { d.set(newValue, forKey: "keysOn") } }
     static var followOn: Bool { get { d.object(forKey: "followOn") as? Bool ?? false } set { d.set(newValue, forKey: "followOn") } }
     static var wanderOn: Bool { get { d.object(forKey: "wanderOn") as? Bool ?? false } set { d.set(newValue, forKey: "wanderOn") } }
     static var savedX: CGFloat? { get { d.object(forKey: "savedX") as? CGFloat } set { d.set(newValue, forKey: "savedX") } }
@@ -229,7 +228,7 @@ final class PetView: NSView {
 
 // MARK: - Behaviour
 
-enum Mood { case idle, walking, sleeping, wobbling, typing, working, waiting, celebrating }
+enum Mood { case idle, walking, sleeping, wobbling, working, waiting, celebrating }
 enum Pose: String, CaseIterable {
     case sleep, idle, type, alert, wave, walk, bow, turn, jump, shake
     /// Frames from the GIFs face right and share one pixel scale; the sheet frames face left.
@@ -281,9 +280,6 @@ final class PetController: NSObject, NSMenuDelegate {
     var lastGrowthTick = Date()
 
     // reflexes
-    var keyMonitor: Any?
-    var keystrokes = 0
-    var typingUntil: TimeInterval = 0
     var waterTimer: Timer?
     var batteryWarnedAt = 101
     var lastTabNag = Date.distantPast
@@ -321,7 +317,7 @@ final class PetController: NSObject, NSMenuDelegate {
         var loaded = ""
         for pose in Pose.allCases { loaded += "\(pose.rawValue)=\(poseFrames[pose]?.count ?? 0) " }
         let logURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("mac-pet/events.log")
-        let line = "\(Date()) launched · poses \(loaded)· accessibility=\(AXIsProcessTrusted())\n"
+        let line = "\(Date()) launched · poses \(loaded)\n"
         if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile() }
         else { try? line.write(to: logURL, atomically: true, encoding: .utf8) }
         let frame = NSRect(x: 300, y: 0, width: 200, height: stage.height + bubbleRoom)
@@ -361,21 +357,6 @@ final class PetController: NSObject, NSMenuDelegate {
             self, selector: #selector(screenWoke), name: NSWorkspace.didWakeNotification, object: nil)
         scheduleWater()
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.stroll(standUp: true) }   // hourly: Bee walks, you stand up
-        if Prefs.keysOn {
-            if AXIsProcessTrusted() { startKeyMonitor() }
-            else {
-                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(opts)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    self?.view.say("let me watch you type: allow MacPet in Accessibility", for: 8)
-                }
-                // keep checking; the monitor starts as soon as the grant lands
-                Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] tm in
-                    guard let self else { tm.invalidate(); return }
-                    if AXIsProcessTrusted() { self.startKeyMonitor(); self.view.say("I can see you typing now"); tm.invalidate() }
-                }
-            }
-        }
         if !UserDefaults.standard.bool(forKey: "loginAsked") {
             UserDefaults.standard.set(true, forKey: "loginAsked")
             try? SMAppService.mainApp.register()
@@ -442,7 +423,7 @@ final class PetController: NSObject, NSMenuDelegate {
     func pose(for mood: Mood) -> Pose {
         switch mood {
         case .sleeping: return .sleep
-        case .typing, .working: return .type
+        case .working: return .type
         case .waiting: return .alert
         case .celebrating: return .wave
         case .walking: return poseFrames[.walk] != nil ? .walk : .idle
@@ -485,8 +466,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let typing = keyMonitor != nil ? "watching your keys" : "not allowed to see keys yet"
-        let info = NSMenuItem(title: "\(pet.name) · \(typing)", action: nil, keyEquivalent: "")
+        let info = NSMenuItem(title: pet.name, action: nil, keyEquivalent: "")
         info.isEnabled = false
         menu.addItem(info)
         menu.addItem(.separator())
@@ -507,7 +487,6 @@ final class PetController: NSObject, NSMenuDelegate {
         reflexes.addItem(item("Wander around", #selector(toggleWander), on: Prefs.wanderOn))
         reflexes.addItem(item("Follow my cursor", #selector(toggleFollow), on: Prefs.followOn))
         reflexes.addItem(item("Sounds", #selector(toggleSound), on: Prefs.soundOn))
-        reflexes.addItem(item("React to keystrokes", #selector(toggleKeys), on: Prefs.keysOn && keyMonitor != nil))
         reflexes.addItem(item("Water reminder every \(Prefs.waterMinutes) min", #selector(toggleWater), on: Prefs.waterOn))
         reflexes.addItem(item("Nag above \(Prefs.tabLimit) browser tabs", #selector(toggleTabs), on: Prefs.tabsOn))
         let r = NSMenuItem(title: "Reflexes", action: nil, keyEquivalent: "")
@@ -536,7 +515,6 @@ final class PetController: NSObject, NSMenuDelegate {
         let login = item("Open at login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(item("Open Accessibility settings", #selector(openAccessibility)))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit MacPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -544,17 +522,6 @@ final class PetController: NSObject, NSMenuDelegate {
     @objc func toggleFollow() { Prefs.followOn.toggle() }
     @objc func toggleWander() { Prefs.wanderOn.toggle() }
     @objc func toggleSound() { Prefs.soundOn.toggle() }
-    @objc func toggleKeys() {
-        if keyMonitor != nil { stopKeyMonitor(); Prefs.keysOn = false; return }
-        Prefs.keysOn = true
-        if AXIsProcessTrusted() { startKeyMonitor() }
-        else {
-            // Shows the macOS Accessibility prompt once; the user grants MacPet in System Settings.
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-            view.say("allow me in Accessibility, then toggle again", for: 6)
-        }
-    }
     @objc func toggleWater() { Prefs.waterOn.toggle(); scheduleWater() }
     @objc func toggleTabs() { Prefs.tabsOn.toggle() }
 
@@ -599,9 +566,6 @@ final class PetController: NSObject, NSMenuDelegate {
             else { try SMAppService.mainApp.register(); view.say("I'll be here at login") }
         } catch { view.say("couldn't change login setting", for: 4); logEvent("login item error: \(error)") }
     }
-    @objc func openAccessibility() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
     @objc func resetPet() { pet.reset(); checkGrowth() }
     @objc func screenWoke() { lastGrowthTick = Date() }
 
@@ -629,26 +593,6 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     // MARK: reflexes
-    func startKeyMonitor() {
-        guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] _ in self?.keystroke() }
-        logEvent("key monitor started · trusted=\(AXIsProcessTrusted()) · monitor=\(keyMonitor != nil)")
-    }
-    func stopKeyMonitor() {
-        if let m = keyMonitor { NSEvent.removeMonitor(m) }
-        keyMonitor = nil
-    }
-    func keystroke() {
-        keystrokes += 1
-        if keystrokes == 1 || keystrokes % 100 == 0 { logEvent("keystrokes seen: \(keystrokes)") }
-        typingUntil = t + 1.5
-        if mood != .working && mood != .waiting && mood != .celebrating {
-            if mood != .typing { setMood(.typing, for: 2) } else { moodUntil = t + 2 }
-        }
-        if hopOffset == 0 && stage != .egg { hopVelocity = 1.2 }   // tiny bounce per key
-        if keystrokes % 150 == 0 { view.say(["clack clack", "you type fast", "still here", "*watches*"].randomElement()!) }
-    }
-
     func scheduleWater() {
         waterTimer?.invalidate()
         guard Prefs.waterOn else { return }
@@ -1163,10 +1107,6 @@ final class PetController: NSObject, NSMenuDelegate {
             rot = stage == .adult ? 0 : 4
         case .wobbling:
             rot = sin(t * 18) * 6
-        case .typing:
-            bob = 0   // sits still and watches you type
-            if stage == .egg { rot = sin(t * 18) * 3 }
-            if t > typingUntil { pickNextMood() }
         case .working:
             bob = abs(sin(t * 5)) * 3
             rot = sin(t * 5) * 2
