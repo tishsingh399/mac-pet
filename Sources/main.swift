@@ -38,6 +38,7 @@ struct Prefs {
     static var savedY: CGFloat? { get { d.object(forKey: "savedY") as? CGFloat } set { d.set(newValue, forKey: "savedY") } }
     /// Which pet's frames to use: "bee" (the Rottweiler in Sprites/) or a folder name under Sprites/.
     static var skin: String { get { d.string(forKey: "petSkin") ?? "bee" } set { d.set(newValue, forKey: "petSkin") } }
+    static var buddyOn: Bool { get { d.bool(forKey: "buddyOn") } set { d.set(newValue, forKey: "buddyOn") } }
     static var lastFolder: String? { get { d.string(forKey: "lastFolder") } set { d.set(newValue, forKey: "lastFolder") } }
 }
 
@@ -120,8 +121,7 @@ func petSkins() -> [String] {
 
 /// A frame from the chosen pet only. Nil when that pet has no such frame, so the caller can fall back
 /// to the pet's own sitting pose instead of borrowing another dog.
-func petFrameURL(_ name: String) -> URL? {
-    let skin = Prefs.skin
+func petFrameURL(_ name: String, skin: String = Prefs.skin) -> URL? {
     if skin == "bee" { return Bundle.main.url(forResource: name, withExtension: "png") }
     return Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "pets/\(skin)")
 }
@@ -131,6 +131,8 @@ func loadSprite(_ name: String) -> NSImage {
         ?? URL(fileURLWithPath: "Sprites/\(name).png")
     return NSImage(contentsOf: url) ?? NSImage(size: NSSize(width: 64, height: 64))
 }
+
+func skinName(_ skin: String) -> String { skin == "bee" ? "Rottweiler (Bee)" : skin.capitalized }
 
 func flipped(_ image: NSImage) -> NSImage {
     let out = NSImage(size: image.size)
@@ -292,6 +294,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     // agent
     var agentTask: Process?
+    var buddy: Buddy?
     var lastAnswerURL: URL?
 
     let bubbleRoom: CGFloat = 52
@@ -346,6 +349,7 @@ final class PetController: NSObject, NSMenuDelegate {
         if let x = Prefs.savedX, let y = Prefs.savedY { window.setFrameOrigin(CGPoint(x: x, y: y)) }
         placeOnFloor()
         window.orderFrontRegardless()
+        if Prefs.buddyOn { buddy = Buddy(skin: friendSkin) }
         setupStatusItem()
         registerURLHandler()
 
@@ -504,9 +508,13 @@ final class PetController: NSObject, NSMenuDelegate {
         menu.addItem(item("Rename…", #selector(rename)))
         let pets = NSMenu()
         for skin in petSkins() {
-            let i = item(skin == "bee" ? "Rottweiler (Bee)" : skin.capitalized, #selector(choosePet(_:)), on: skin == Prefs.skin)
+            let i = item(skinName(skin), #selector(choosePet(_:)), on: skin == Prefs.skin)
             i.representedObject = skin
             pets.addItem(i)
+        }
+        if let friend = friendSkin {
+            pets.addItem(.separator())
+            pets.addItem(item("Bring a friend: \(skinName(friend))", #selector(toggleBuddy), on: buddy != nil))
         }
         let petItem = NSMenuItem(title: "Pet", action: nil, keyEquivalent: "")
         menu.addItem(petItem); menu.setSubmenu(pets, for: petItem)
@@ -524,6 +532,12 @@ final class PetController: NSObject, NSMenuDelegate {
     @objc func toggleSound() { Prefs.soundOn.toggle() }
     @objc func toggleWater() { Prefs.waterOn.toggle(); scheduleWater() }
     @objc func toggleTabs() { Prefs.tabsOn.toggle() }
+    /// The other dog: Bee when you picked a different pet, otherwise the first extra pet.
+    var friendSkin: String? { petSkins().first { $0 != Prefs.skin } }
+    @objc func toggleBuddy() {
+        Prefs.buddyOn.toggle()
+        if Prefs.buddyOn { buddy = Buddy(skin: friendSkin) } else { buddy?.window.close(); buddy = nil }
+    }
 
     /// Switching pets reopens the app: every pose, size and the window frame come from the frames at launch.
     @objc func choosePet(_ sender: NSMenuItem) {
@@ -1141,6 +1155,7 @@ final class PetController: NSObject, NSMenuDelegate {
             if !falling && hopVelocity == 0 && abs(o.y - floorY) > 0.5 { o.y = floorY }
         }
         if o.x != window.frame.origin.x || o.y != window.frame.origin.y { window.setFrameOrigin(o) }
+        buddy?.follow(self)
     }
 }
 

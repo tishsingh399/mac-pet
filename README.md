@@ -39,6 +39,7 @@ The build signs the app with a stable identity called "MacPet Dev" if you have o
 - A 25/5 Pomodoro timer with a countdown in the menu bar
 - Tricks: jump, spin, play bow, shake paw, play dead, zoomies, speak
 - Drag her anywhere and she stays there next time
+- Two dogs at once: menu › Pet › Bring a friend. The other dog trails a step behind, naps when she naps, bounces when she celebrates, and hops when you click it
 
 ## Make your own dog
 
